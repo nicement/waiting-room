@@ -1,5 +1,5 @@
 {
-  "name": "wating-room",
+  "name": "waiting-room",
   "version": "1.0.0",
   "main": "index.js",
   "directories": {
@@ -8,7 +8,9 @@
   "scripts": {
     "start": "bun run src/index.ts",
     "dev": "bun run --watch src/index.ts",
-    "test:load": "bun run tests/load_test.ts"
+    "typecheck": "tsc --noEmit",
+    "test": "bun test",
+    "test:load": "k6 run tests/load.k6.js"
   },
   "keywords": [],
   "author": "",

@@ -2,6 +2,7 @@ import fp from 'fastify-plugin';
 import Redis from 'ioredis';
 import { FastifyInstance } from 'fastify';
 import { config } from '../config/env';
+import { queueScripts } from '../queue';
 
 declare module 'fastify' {
   interface FastifyInstance {
@@ -17,6 +18,7 @@ async function redisPlugin(fastify: FastifyInstance) {
     maxRetriesPerRequest: null,
     enableReadyCheck: true,
     lazyConnect: true,
+    scripts: queueScripts,
     retryStrategy(times: number) {
       if (times > MAX_RETRIES) {
         fastify.log.error(`[Redis] Exceeded max retries (${MAX_RETRIES}). Giving up.`);

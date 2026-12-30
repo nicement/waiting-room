@@ -31,7 +31,7 @@ export function buildApp(): FastifyInstance {
     app.register(fastifySwagger, {
       openapi: {
         info: {
-          title: 'wating-room API',
+          title: 'waiting-room API',
           description: '대기열 시스템 API — 트래픽 폭주 상황에서 사용자 대기열을 관리하고 순차적으로 목적지 서버로 진입시킵니다.',
           version: '1.0.0',
         },
@@ -48,7 +48,6 @@ export function buildApp(): FastifyInstance {
   // ── Core Plugins ──
   app.register(fastifyJwt, {
     secret: config.JWT_SECRET,
-    sign: { expiresIn: config.JWT_EXPIRES_IN },
   });
 
   app.register(rateLimit, {

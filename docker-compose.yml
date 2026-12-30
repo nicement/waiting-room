@@ -7,6 +7,8 @@ services:
       - "3000:3000"
     env_file:
       - .env
+    environment:
+      REDIS_URL: redis://redis:6379
     depends_on:
       - redis
     restart: always
@@ -16,9 +18,3 @@ services:
     ports:
       - "6379:6379"
     restart: always
-    # 주의: 프로덕션 환경에서는 volumes를 설정하여 데이터를 백업/유지해야 합니다.
-    # volumes:
-    #   - redis_data:/data
-
-    # volumes:
-    #   redis_data:
