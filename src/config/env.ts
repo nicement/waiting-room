@@ -14,10 +14,10 @@ export const config = {
 
   /** Queue */
   MAX_CAPACITY: Number(process.env.MAX_CAPACITY) || 10_000,
+  SEAT_TTL_SECONDS: Number(process.env.SEAT_TTL_SECONDS) || 300,
 
   /** JWT */
   JWT_SECRET: process.env.JWT_SECRET || 'secret',
-  JWT_EXPIRES_IN: process.env.JWT_EXPIRES_IN || '5m',
 
   /** Rate Limiting */
   RATE_LIMIT_MAX: Number(process.env.RATE_LIMIT_MAX) || 100,
@@ -25,17 +25,11 @@ export const config = {
 
   /** Scheduler */
   ADMISSION_INTERVAL_MS: Number(process.env.ADMISSION_INTERVAL_MS) || 1_000,
-  GC_INTERVAL_MS: Number(process.env.GC_INTERVAL_MS) || 5_000,
-  GC_SCAN_COUNT: Number(process.env.GC_SCAN_COUNT) || 100,
 
   /** Ticket */
   TICKET_TTL_SECONDS: Number(process.env.TICKET_TTL_SECONDS) || 60,
 } as const;
 
-/** 프로덕션 환경에서 기본 JWT 시크릿 사용 시 경고 */
 if (isProduction && config.JWT_SECRET === 'secret') {
-  console.warn(
-    '⚠️  [SECURITY] JWT_SECRET is using the default value. ' +
-    'Set a strong, unique secret via the JWT_SECRET environment variable before deploying to production.'
-  );
+  throw new Error('JWT_SECRET must be set in production.');
 }

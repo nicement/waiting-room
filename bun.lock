@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "wating-room",
+      "name": "waiting-room",
       "dependencies": {
         "@fastify/cookie": "^11.0.2",
         "@fastify/jwt": "^10.0.0",

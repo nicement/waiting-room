@@ -1,174 +1,171 @@
-<div align="center">
-  <h1>wating-room</h1>
-  <p><strong>A high-performance queueing solution built on Bun, Fastify, and Redis to protect your backend from traffic spikes.</strong></p>
-</div>
+# waiting-room
 
----
+동시 접속자가 정원을 넘으면 사용자를 줄 세우고, 자리가 나는 대로 먼저 온 순서대로 들여보내는 가상 대기실입니다. Bun, Fastify, Redis 로 만들었습니다.
 
-## 🚀 Overview
+## 해결하려는 문제
 
-**wating-room**는 초당 수만 건의 갑작스러운 트래픽 폭주(Spike) 상황에서 백엔드 서버를 다운타임으로부터 보호하고, 사용자에게 공정한 선착순(FIFO) 접속 경험을 제공하는 초고성능 대기열 시스템입니다.
+예매나 수강신청처럼 특정 시각에 요청이 몰리면 목적지 서버가 감당하지 못합니다. 목적지 앞에 대기실을 두어 다음 네 가지를 지킵니다.
 
-Node.js 대신 [Bun](https://bun.sh/) 런타임을 채택하고, [Fastify](https://fastify.dev/) 프레임워크와 인메모리 데이터 저장소인 [Redis](https://redis.io/)를 활용 결합하여 극단적인 지연 시간 최소화(Low Latency)와 높은 동시 접속 처리를 달성했습니다. 단일 인스턴스 기준 10,000명 단위의 동시 Polling 트래픽을 거뜬히 견딜 수 있습니다.
+- 동시에 입장해 있는 사람은 정원(`MAX_CAPACITY`)을 넘지 않는다. 대기실 서버를 여러 대 띄워도 같다.
+- 먼저 온 사람이 먼저 들어간다.
+- 자리는 시간이 지나면 반납되어 다음 사람에게 간다.
+- 기다리다 떠난 사람은 자리를 차지하지 않는다.
 
-## 🌟 Key Features
+## 구조
 
-- **능동적인 트래픽 제어 (Active Capacity Control)**: 연결된 목적지 서버의 한계치(Capacity)를 설정하고, 초과된 트래픽을 가상 대기열 구조로 안전하게 바이패스/격리합니다.
-- **실시간 대기 순번 부여 (Real-time Polling API)**: Redis의 Sorted Set 데이터 구조를 활용하여 O(logN) 속도로 1초 미만마다 사용자의 정확한 대기 순번을 응답합니다.
-- **안전한 보안 토큰 발급 (JWT)**: 순서가 도달해 입장 가능한 사용자에게 비대칭/대칭 서명된 JWT 토큰을 발급하여 우회 접속(Bypass Attack)을 차단합니다.
-- **자동 이탈 관리 스케줄러 (GC)**: 네트워크 단절이나 브라우저 닫힘으로 인해 Polling을 멈춘 허수 대기자를 능동적으로 찾아내어 제거합니다 (Garbage Collection).
-- **Rate-limiting 기본 내장**: 악의적 목적의 과열된 F5(새로고침) 및 DDOS를 막기 위한 라우팅 레벨의 방어 로직이 적용되어 있습니다.
-
-## 🛠 Tech Stack
-
-- **Runtime**: [Bun](https://bun.sh)
-- **Framework**: [Fastify](https://fastify.dev) (TypeScript)
-- **Database**: [Redis](https://redis.io) (`ioredis`)
-- **Container**: [Docker & Docker Compose](https://www.docker.com/)
-
----
-
-## 🏃 Getting Started
-
-### Prerequisites
-
-이 프로젝트를 로컬에서 실행하려면 **Bun** 및 **Redis**(또는 Docker)가 설치되어 있어야 합니다.
-
-```bash
-# Bun 설치 가이드
-curl -fsSL https://bun.sh/install | bash
+```mermaid
+flowchart LR
+  B[브라우저 / API 클라이언트] -->|진입 · 순번 조회| W1[대기실 서버 1]
+  B -->|진입 · 순번 조회| W2[대기실 서버 N]
+  W1 & W2 -->|Lua 스크립트| R[(Redis)]
+  B -->|입장 토큰 JWT| D[목적지 서버]
 ```
 
-### Installation
+1. 진입할 때 자리가 있고 앞에 대기자가 없으면 바로 입장 토큰을 받습니다.
+2. 아니면 티켓을 받고 3초마다 순번을 조회합니다. 조회가 곧 "아직 기다리고 있다"는 신호입니다.
+3. 각 서버의 스케줄러가 1초마다 만료된 자리와 떠난 대기자를 치우고, 빈자리만큼 앞에서부터 입장시킵니다.
+4. 입장한 사용자는 다음 조회에서 토큰을 받아 목적지로 이동하고, 목적지 서버는 토큰의 서명과 만료를 검증합니다.
 
-1. 저장소를 클론합니다.
-```bash
-git clone https://github.com/your-username/wating-room.git
-cd wating-room
+```
+src/
+├── queue.ts           # 대기열 규칙 (진입, 순번 조회, 승격 Lua 스크립트)
+├── entrance-token.ts  # 입장 토큰 발급
+├── routes/            # HTTP API 와 대기 화면
+├── scheduler/         # 승격 주기 실행
+├── plugins/redis.ts   # Redis 연결
+└── public/            # 대기 화면
+tests/
+├── queue.test.ts      # 실제 서버와 Redis 로 돌리는 테스트
+└── load.k6.js         # 부하 측정
 ```
 
-3. `.env.sample`을 참고하여 `.env` 파일을 복사하고 환경에 맞게 값을 수정합니다.
+데이터 모델과 API 명세는 [docs/tech-spec.md](docs/tech-spec.md), 요구사항은 [docs/prd.md](docs/prd.md) 에 있습니다.
+
+## 핵심 설계 결정
+
+### 정원 확인과 자리 잡기를 Lua 스크립트 하나로 묶는다
+
+"자리가 있나?"와 "자리를 잡는다"를 Redis 명령 두 번으로 나누면 그 사이에 다른 요청이 끼어들어 정원을 넘습니다. Redis 는 스크립트를 한 번에 하나씩 실행하므로, 진입과 승격을 각각 스크립트 하나로 만들면 서버 수와 관계없이 정원이 지켜집니다. 별도의 분산 락이나 리더 선출이 필요 없습니다.
+
+### 자리는 만료 시각으로만 반납하고, 퇴장 API 는 두지 않는다
+
+입장한 티켓은 만료 시각과 함께 ZSET 에 저장되고, `SEAT_TTL_SECONDS`(기본 5분)가 지나면 자리가 비워집니다. 브라우저를 그냥 닫는 사용자는 퇴장을 알리지 않으므로 퇴장 API 가 있어도 만료는 필요합니다. 만료만으로 자리가 반드시 돌아오므로 더 단순한 쪽을 택했습니다. 대신 일찍 나간 사람의 자리도 만료될 때까지 비지 않습니다.
+
+토큰은 자리와 같은 시각에 만료됩니다. 순번을 다시 조회해도 만료가 늘어나지 않으므로 유효한 토큰을 가진 사람 수도 정원을 넘지 않습니다.
+
+### 순서는 시각이 아니라 Redis 카운터로 정한다
+
+진입 시각(ms)을 점수로 쓰면 같은 밀리초에 온 사람끼리는 무작위 티켓 ID 로 순서가 정해지고, 서버 간 시계 차이도 순서를 바꿉니다. 진입 스크립트 안에서 `INCR` 로 번호를 매기므로 순서는 Redis 에 도착한 순서와 같습니다.
+
+### 떠난 대기자는 승격 직전에 한꺼번에 치운다
+
+마지막 조회 후 `TICKET_TTL_SECONDS`(기본 60초)가 지나면 떠난 것으로 봅니다. 이탈로 판정할 시각을 별도 ZSET 에 두어 대기열 어디에 있든 떠난 사람만 골라 지웁니다. 정리와 승격이 한 스크립트라서 떠난 사람이 입장 처리되는 틈이 없고, 남은 사람의 순번도 실제 대기 인원과 맞습니다.
+
+### 만료 판단은 Redis 시각을 쓴다
+
+대기실 서버마다 시계가 달라도 같은 자리가 어디서는 살아 있고 어디서는 만료되는 일이 없습니다.
+
+## 실행
+
+Docker 로 실행합니다. 이미지는 `NODE_ENV=production` 으로 동작하며 `JWT_SECRET` 이 없으면 시작하지 않습니다.
+
 ```bash
+git clone https://github.com/nicement/waiting-room.git
+cd waiting-room
 cp .env.sample .env
+openssl rand -hex 32   # 출력된 값을 .env 의 JWT_SECRET 에 넣습니다
+docker compose up -d --build
 ```
 
-### Environment Variables
+로컬에서 개발할 때는 [Bun](https://bun.sh) 과 Redis 가 필요합니다.
 
-프로젝트를 실행하려면 다음 환경 변수들이 설정되어야 합니다:
-
-| Variable | Default Value | Description |
-|----------|---------------|-------------|
-| `PORT` | 3000 | Fastify 애플리케이션이 구동될 포트 |
-| `REDIS_URL` | redis://localhost:6379 | 대기열 및 세션을 저장할 Redis 주소 |
-| `MAX_CAPACITY` | 10000 | 한 번에 목적지 서버로 바이패스(허용)할 수 있는 최대 동시 접속자 수 |
-| `JWT_SECRET` | super_secret_key... | 목적지 진입이 허가된 사용자에게 발급할 JWT 서명용 비밀키 |
-
-4. 의존성을 설치합니다.
 ```bash
 bun install
+cp .env.sample .env
+docker compose up -d redis
+bun run dev            # http://localhost:3000, API 문서는 /docs
 ```
 
-### Run Locally (Development)
+| 환경변수 | 기본값 | 설명 |
+|---|---|---|
+| `PORT` | 3000 | 서버 포트 |
+| `REDIS_URL` | redis://localhost:6379 | Redis 주소 |
+| `DESTINATION_URL` | https://naver.com | 입장 후 이동할 주소 |
+| `MAX_CAPACITY` | 10000 | 동시에 입장해 있을 수 있는 인원 |
+| `SEAT_TTL_SECONDS` | 300 | 자리와 입장 토큰의 유효 시간 |
+| `TICKET_TTL_SECONDS` | 60 | 이 시간 동안 순번을 조회하지 않으면 떠난 것으로 판정 |
+| `ADMISSION_INTERVAL_MS` | 1000 | 승격 주기 |
+| `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW` | 100, 1 minute | IP 당 요청 제한 |
+| `JWT_SECRET` | 없음 | 토큰 서명 키. 운영 환경에서 필수 |
 
-로컬에 설치된 Redis 노드가 동작 중인 상태에서 다음 명령어를 실행합니다.
+## API
+
+브라우저는 `GET /` 로 들어오면 목적지나 대기 화면으로 이동하고 티켓은 쿠키로 관리됩니다. API 만 쓰는 클라이언트는 다음 두 개를 사용합니다.
+
+```
+POST /api/queue/join
+  → { "status": "BYPASS", "token": "..." }
+  → { "status": "WAIT", "ticketId": "...", "position": 125 }
+
+GET /api/queue/status?ticketId=...
+  → { "status": "WAITING", "position": 85 }
+  → { "status": "READY", "token": "...", "destination": "https://..." }
+  → 404  떠난 것으로 판정됐거나 자리가 만료된 티켓
+```
+
+목적지 서버는 같은 `JWT_SECRET` 으로 토큰(HS256)의 서명과 `exp` 를 검증하고, 실패하면 대기실로 돌려보내야 합니다.
+
+## 테스트
+
+실제 서버 프로세스를 띄워 HTTP 로 확인합니다. 테스트마다 `FLUSHDB` 를 실행하므로 비워도 되는 Redis 를 지정해야 합니다.
 
 ```bash
-bun run dev
+docker run -d --rm --name waiting-room-test-redis -p 127.0.0.1:16399:6379 redis:7
+TEST_REDIS_URL=redis://127.0.0.1:16399 bun test
+bun run typecheck
 ```
 
-### Run with Docker Compose (Production Recommended)
+자리 반납 후 다음 사람 입장, 서버 두 대에 동시에 진입하거나 동시에 승격할 때의 정원, 떠난 대기자 건너뛰기, 진입 순서를 확인합니다.
 
-Docker가 설치된 환경에서는 손쉽게 Redis와 애플리케이션을 하나로 묶어 동작시킬 수 있습니다.
+## 부하 측정
+
+가상 사용자마다 "진입 1회 → 순번 조회 3회"를 쉬지 않고 반복했습니다. 정원은 1명으로 두고 미리 채워 모두 대기열에 들어가며, 반복이 끝난 티켓은 떠난 대기자로 남아 10초 뒤 정리됩니다. 측정이 끝날 때 대기열에는 6만~13만 명이 있었습니다.
+
+| 동시 요청 수 | 처리량 (req/s) | p95 | p99 | 최대 | 오류율 |
+|---:|---:|---:|---:|---:|---:|
+| 10 | 23,916 | 0.55ms | 0.88ms | 17.6ms | 0% |
+| 50 | 50,291 | 1.50ms | 2.21ms | 15.3ms | 0% |
+| 100 | 47,974 | 3.24ms | 5.21ms | 84.3ms | 0% |
+| 200 | 51,152 | 5.43ms | 6.97ms | 22.8ms | 0% |
+| 400 | 46,672 | 11.96ms | 16.48ms | 56.7ms | 0.005% (71건) |
+
+- 환경: Apple M4 Pro 12코어, 메모리 24GB, macOS 27.0.1, Bun 1.3.5, 서버 프로세스 1개, Docker Desktop 의 Redis 7(저장 끔), k6 2.0.0. 단계마다 30초씩 한 번 측정했습니다.
+- 동시 50 부터 처리량은 5만 req/s 안팎에서 더 늘지 않고 지연만 늘었습니다. 400 에서 연결 reset 오류가 나와 더 올리지 않았습니다.
+- 부하 도구, 서버, Redis 가 한 컴퓨터를 나눠 썼고 네트워크 지연이 없습니다. 실제 배포 환경의 성능이 아니라 코드 변경을 비교하는 기준으로 봐야 합니다.
+- 동시 요청 수는 처리 중인 요청의 수이며, 3초마다 조회하는 실제 대기자 수가 아닙니다.
+- 떠난 대기자 10만 명을 한 번에 치우면 스크립트가 141ms 걸리고, 그동안 다른 Redis 명령은 기다립니다. 1만 명은 7ms, 1만 명을 한 번에 승격하는 데는 34ms 걸렸습니다.
+
+재현하려면 위의 테스트용 Redis 를 띄운 뒤 실행합니다. [k6](https://k6.io) 가 필요합니다.
 
 ```bash
-docker-compose up -d --build
-```
-- 서버는 `http://localhost:3000`에서 실행됩니다.
+NODE_ENV=production JWT_SECRET=$(openssl rand -hex 32) PORT=13910 \
+REDIS_URL=redis://127.0.0.1:16399 MAX_CAPACITY=1 TICKET_TTL_SECONDS=10 \
+RATE_LIMIT_MAX=100000000 bun run start
 
----
-
-## 📚 API References
-
-### 1. 큐 진입하기 (`POST /api/queue/join`)
-사용자가 목적지 서비스에 진입하기 직전에 처음 호출합니다. 
-
-- **응답 (즉시 진입이 가능할 때)**:
-  ```json
-  {
-    "status": "BYPASS",
-    "token": "eyJhbG..." // 사용자를 대상 서버로 통과시킬 JWT 토큰
-  }
-  ```
-- **응답 (대기열에 갇혔을 때)**:
-  ```json
-  {
-    "status": "WAIT",
-    "ticketId": "aa11-bb22-cc33",
-    "position": 125 // 현재 125번째 대기 중
-  }
-  ```
-
-### 2. 큐 상태 확인 (`GET /api/queue/status?ticketId={ticketId}`)
-대기 중인 클라이언트가 3~5초 주기로 Polling 호출하여 순번을 갱신합니다.
-
-- **응답 (여전히 대기 중일 때)**:
-  ```json
-  {
-    "status": "WAITING",
-    "position": 85 // 앞쪽 사람들이 빠져 85번째로 줄어듦
-  }
-  ```
-- **응답 (내 순서가 되었을 때)**:
-  ```json
-  {
-    "status": "READY",
-    "token": "eyJhbG..." // 목적지 입장 토큰 발급 완료
-  }
-  ```
-
-### 3. 목적지 서버에서의 토큰 검증 (Destination Verification)
-대기열을 통과(Bypass 또는 Ready)하여 응답받은 사용자는 획득한 `token`을 지참하여 본래의 목적지 서버(회원가입, 수강신청 등 실제 트래픽이 몰리는 곳)로 이동해야 합니다. 
-
-목적지 서버는 비정상적인 우회 접속(대기열을 서지 않고 바로 들어온 요청)을 차단하기 위해 **JWT 검증**을 수행해야 합니다.
-
-1. **토큰 전달 방식**: 클라이언트가 목적지 API 호출 시 헤더(예: `Authorization: Bearer <token>`)나 쿼리 스트링에 토큰을 포함시킵니다.
-2. **검증 로직**: 목적지 서버는 대기열 서버와 동일한 `JWT_SECRET`을 공유하고 있어야 합니다. (만약 비대칭 키를 사용하도록 코드를 수정했다면 공개키로 검증)
-3. **만료시간 (Expiration)**: 토큰에는 약 5분 정도의 매우 짧은 만료 시간이 설정되어 있습니다. (코드 상 `expiresIn: '5m'`). 따라서 재활용 공격 방지를 위해 목적지 서버는 만료된 토큰의 접근을 단호히 거부해야 합니다.
-
----
-
-## 🧪 Testing
-
-강력한 부하를 직접 시뮬레이션 해볼 수 있는 자체 로드 테스트 스크립트가 내장되어 있습니다. 약 12,000명의 동시 접속자를 발생시켜 병목을 테스트합니다.
-
-```bash
-# Redis 및 Web 서버 구동 상태에서 다른 터미널에 실행
-bun run test:load
+# 다른 터미널에서. 첫 요청으로 정원을 채운 뒤 측정합니다.
+curl -X POST http://127.0.0.1:13910/api/queue/join
+BASE_URL=http://127.0.0.1:13910 VUS=50 DURATION=30s bun run test:load
 ```
 
----
+## 한계
 
-## 📂 Project Architecture
+- **자리 수는 실제 접속자 수가 아닙니다.** 목적지 서버가 토큰을 요청마다 검증해야 만료된 사용자가 막힙니다. 5분 안에 끝나지 않는 작업이라면 `SEAT_TTL_SECONDS` 를 늘려야 합니다.
+- **승격된 뒤 떠난 사람**의 자리는 만료될 때까지 비어 있습니다.
+- **`GET /` 를 다시 열면** 새 티켓을 받아 줄 맨 뒤로 갑니다. 대기 화면을 새로고침하는 것은 괜찮습니다.
+- **한 사람이 여러 번 줄을 설 수 있습니다.** 사용자를 식별하지 않고 IP 당 요청 수만 제한합니다. 요청 수는 서버마다 따로 세며, 프록시 뒤에서는 모든 사용자가 프록시의 IP 로 묶이므로 설정을 바꿔야 합니다.
+- **쿠키로 토큰을 넘기는 브라우저 흐름**은 목적지가 대기실과 같은 호스트일 때만 동작합니다.
+- **Redis 한 대를 전제로 합니다.** Redis Cluster 는 지원하지 않고, Redis 데이터가 사라지면 대기 순서도 사라집니다. `docker-compose.yml` 에는 영속화 설정이 없습니다.
 
-```
-wating-room/
-├── src/
-│   ├── config/      # 환경변수 로더 등 전역 설정
-│   ├── plugins/     # Fastify 기반 Redis 매니저 통합
-│   ├── routes/      # 진입/폴링 API 정의
-│   ├── scheduler/   # 입장 및 이탈을 처리하는 백그라운드 Worker
-│   └── index.ts     # 부트스트랩 및 로거, JWT 셋업
-├── tests/           # 스트레스 테스트 스크립트
-├── docs/            # 기술 및 요구사항 명세서 (PRD / Tech Specs)
-└── docker-compose.yml 
-```
+## 라이선스
 
----
-
-## 🤝 Contributing
-
-언제나 이슈 등록, 버그 리포트, Pull Request 등 다양한 기여를 환영합니다. 코드 퀄리티를 유지하기 위해 PR 전에 린터 검사를 진행해 주시기 바랍니다.
-
-## 📄 License
-
-이 프로젝트는 [MIT License](LICENSE)의 규정을 따릅니다. 오픈소스로서 자유롭게 서비스에 복제, 수정 및 적용할 수 있습니다.
+MIT

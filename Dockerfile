@@ -15,22 +15,18 @@ RUN cd /temp/prod && bun install --frozen-lockfile --production
 
 # Copy node_modules from temp directory
 # Then copy all (non-ignored) project files into the image
-FROM base AS prereslease
+FROM base AS prerelease
 COPY --from=install /temp/dev/node_modules node_modules
 COPY . .
-
-# [optional] tests & build
-ENV NODE_ENV=production
-# RUN bun test
-# RUN bun run build
 
 # Copy production dependencies and source code into final image
 FROM base AS release
 COPY --from=install /temp/prod/node_modules node_modules
-COPY --from=prereslease /usr/src/app/src/ ./src/
-COPY --from=prereslease /usr/src/app/package.json .
+COPY --from=prerelease /usr/src/app/src/ ./src/
+COPY --from=prerelease /usr/src/app/package.json .
 
 # run the app
+ENV NODE_ENV=production
 USER bun
 EXPOSE 3000/tcp
 ENTRYPOINT [ "bun", "run", "src/index.ts" ]
